@@ -12,6 +12,10 @@ import java.util.Arrays;
  */
 public final class Framebuffer {
 
+  public static final int MAX_WIDTH = 8192;
+  public static final int MAX_HEIGHT = 8192;
+  public static final int MAX_PIXELS = 33_554_432;
+
   private int width;
   private int height;
   private BufferedImage image;
@@ -29,10 +33,7 @@ public final class Framebuffer {
   }
 
   public synchronized void resize(int newWidth, int newHeight) {
-    if (newWidth <= 0 || newHeight <= 0) {
-      throw new IllegalArgumentException(
-          "Invalid framebuffer dimensions: " + newWidth + "x" + newHeight);
-    }
+    validateDimensions(newWidth, newHeight);
     if (this.width == newWidth && this.height == newHeight && this.image != null) {
       return;
     }
@@ -42,6 +43,17 @@ public final class Framebuffer {
     this.pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
     Arrays.fill(this.pixels, 0xFF101820);
     markDirty(0, 0, newWidth, newHeight);
+  }
+
+  public static void validateDimensions(int width, int height) {
+    if (width <= 0 || height <= 0) {
+      throw new IllegalArgumentException("Invalid framebuffer dimensions: " + width + "x" + height);
+    }
+    long pixelCount = (long) width * height;
+    if (width > MAX_WIDTH || height > MAX_HEIGHT || pixelCount > MAX_PIXELS) {
+      throw new IllegalArgumentException(
+          "Framebuffer dimensions exceed limits: " + width + "x" + height);
+    }
   }
 
   public synchronized int width() {

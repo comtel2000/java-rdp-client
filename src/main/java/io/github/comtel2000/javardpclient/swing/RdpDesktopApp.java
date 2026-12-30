@@ -4,6 +4,7 @@ import io.github.comtel2000.javardpclient.api.RdpConnectionConfig;
 import io.github.comtel2000.javardpclient.api.RdpSessionListener;
 import io.github.comtel2000.javardpclient.api.RdpSessionState;
 import io.github.comtel2000.javardpclient.api.RdpStats;
+import io.github.comtel2000.javardpclient.api.TrustVerifier;
 import io.github.comtel2000.javardpclient.protocol.ra.RaInvitation;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
@@ -155,6 +156,7 @@ public final class RdpDesktopApp {
       resBox.setSelectedItem(preferredRes);
       JCheckBox nlaCheck = new JCheckBox("NLA", defaults.enableNla());
       JCheckBox rfxCheck = new JCheckBox("RFX", defaults.enableRfx());
+      JCheckBox trustAllCheck = new JCheckBox("Trust Cert", false);
       JComboBox<String> zoomBox =
           new JComboBox<>(new String[] {"Fit", "50%", "75%", "100%", "125%", "150%", "200%"});
       zoomBox.setEditable(true);
@@ -180,6 +182,7 @@ public final class RdpDesktopApp {
       toolbar.add(resBox);
       toolbar.add(nlaCheck);
       toolbar.add(rfxCheck);
+      toolbar.add(trustAllCheck);
       toolbar.add(new JLabel("Zoom:"));
       toolbar.add(zoomOutBtn);
       toolbar.add(zoomBox);
@@ -277,7 +280,7 @@ public final class RdpDesktopApp {
         int h = Integer.parseInt(dims[1]);
         int port = Integer.parseInt(portField.getText().trim());
 
-        RdpConnectionConfig cfg =
+        RdpConnectionConfig.Builder builder =
             RdpConnectionConfig.builder(hostField.getText().trim())
                 .port(port)
                 .domain(domainField.getText().trim())
@@ -285,8 +288,11 @@ public final class RdpDesktopApp {
                 .password(passField.getPassword())
                 .desktopSize(w, h)
                 .enableNla(nlaCheck.isSelected())
-                .enableRfx(rfxCheck.isSelected())
-                .build();
+                .enableRfx(rfxCheck.isSelected());
+        if (trustAllCheck.isSelected()) {
+          builder.trustVerifier(TrustVerifier.trustAll());
+        }
+        RdpConnectionConfig cfg = builder.build();
         rdpPanel.connect(cfg);
         rdpPanel.requestFocusInWindow();
       });

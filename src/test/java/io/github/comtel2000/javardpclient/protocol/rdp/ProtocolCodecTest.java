@@ -3,6 +3,7 @@ package io.github.comtel2000.javardpclient.protocol.rdp;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.comtel2000.javardpclient.api.RdpConnectionConfig;
+import io.github.comtel2000.javardpclient.api.TrustVerifier;
 import io.github.comtel2000.javardpclient.protocol.io.ByteReader;
 import io.github.comtel2000.javardpclient.protocol.io.ByteWriter;
 import io.github.comtel2000.javardpclient.protocol.mcs.GccConference;
@@ -13,6 +14,27 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ProtocolCodecTest {
+
+  @Test
+  void connectionConfigUsesSystemTlsVerificationByDefault() {
+    RdpConnectionConfig cfg = RdpConnectionConfig.builder("winhost").desktopSize(1280, 800).build();
+    assertNotNull(cfg.trustVerifier());
+    assertTrue(cfg.trustVerifier().isSystemVerifier());
+    assertTrue(cfg.trustVerifier().enforceHostname());
+
+    RdpConnectionConfig trusted =
+        RdpConnectionConfig.builder("winhost").trustVerifier((host, port, chain) -> true).build();
+    assertFalse(trusted.trustVerifier().isSystemVerifier());
+    assertTrue(trusted.trustVerifier().enforceHostname());
+
+    RdpConnectionConfig trustAll =
+        RdpConnectionConfig.builder("winhost").trustVerifier(TrustVerifier.trustAll()).build();
+    assertFalse(trustAll.trustVerifier().isSystemVerifier());
+    assertFalse(trustAll.trustVerifier().enforceHostname());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> RdpConnectionConfig.builder("winhost").desktopSize(8192, 8192));
+  }
 
   @Test
   void x224ConnectionConfirmAndDataWrapUnwrap() throws IOException {
@@ -85,6 +107,22 @@ class ProtocolCodecTest {
       }
     }
     assertTrue(foundCfc0, "RemoteFX capsetType CLY_CAPSET (0xCFC0) must be present");
+
+    RdpPdus.DemandActiveInfo largeServerCaps =
+        new RdpPdus.DemandActiveInfo(1L, 1003, 1280, 800, 0x0200_0000L, true, true, true);
+    RdpCapabilities.EncodedCapabilities boundedCaps =
+        RdpCapabilities.buildConfirmCapabilities(cfg, largeServerCaps);
+    ByteReader capReader = new ByteReader(boundedCaps.data());
+    long advertisedMaxFrag = -1;
+    for (int i = 0; i < boundedCaps.count() && capReader.remaining() >= 4; i++) {
+      int capType = capReader.readU16LE();
+      int capLen = capReader.readU16LE();
+      ByteReader body = capReader.slice(capLen - 4);
+      if (capType == RdpCapabilities.CAPSTYPE_MULTIFRAGMENTUPDATE && body.remaining() >= 4) {
+        advertisedMaxFrag = body.readU32LE();
+      }
+    }
+    assertEquals(RdpCapabilities.MAX_FRAGMENT_SIZE, advertisedMaxFrag);
 
     byte[] cad = RdpInputEncoder.encodeCtrlAltDelete();
     assertEquals(6 << 2, cad[0] & 0xFF);

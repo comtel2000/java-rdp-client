@@ -10,6 +10,13 @@ import org.junit.jupiter.api.Test;
 class DecoderAndFramebufferTest {
 
   @Test
+  void framebufferRejectsOversizedDimensions() {
+    assertThrows(
+        IllegalArgumentException.class, () -> new Framebuffer(Framebuffer.MAX_WIDTH + 1, 1));
+    assertThrows(IllegalArgumentException.class, () -> new Framebuffer(8192, 8192));
+  }
+
+  @Test
   void framebufferBlitCopyRectAndDirtyCoalescing() {
     Framebuffer fb = new Framebuffer(100, 100);
     fb.consumeDirtyRegion(); // clear initial full-frame dirty state

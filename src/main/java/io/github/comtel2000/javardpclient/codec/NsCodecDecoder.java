@@ -19,6 +19,13 @@ public final class NsCodecDecoder {
   }
 
   public int[] decode(byte[] data, int offset, int length, int width, int height) {
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+      throw new IllegalArgumentException("Invalid NSCodec dimensions: " + width + "x" + height);
+    }
+    long pixelCountLong = (long) width * height;
+    if (pixelCountLong > 33_554_432L) {
+      throw new IllegalArgumentException("NSCodec dimensions exceed size limit");
+    }
     if (length < 20) {
       throw new IllegalArgumentException("NSCodec packet too short: " + length);
     }
