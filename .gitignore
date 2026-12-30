@@ -1,0 +1,13 @@
+target/
+.env.local
+mise.local.toml
+*.local
+.settings/
+.project
+.classpath
+.idea/
+*.iml
+.vscode/
+*.class
+*.versionsBackup
+hs_err_pid*.log

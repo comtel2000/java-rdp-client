@@ -1,0 +1,39 @@
+[tools]
+java = "temurin-21"
+maven = "3.9"
+
+[env]
+_.file = ".env.local"
+
+[tasks.build]
+description = "Build the java-rdp-client JAR"
+run = "mvn package -DskipTests"
+
+[tasks.test]
+description = "Run JUnit 5 test suite"
+run = "mvn test"
+
+[tasks.verify]
+description = "Clean, test, and package"
+run = "mvn clean test package"
+
+[tasks.run]
+description = "Build and launch the standalone Swing RDP client"
+depends = ["build"]
+run = "java -cp target/java-rdp-client-0.1.0-SNAPSHOT.jar io.github.comtel2000.javardpclient.swing.RdpDesktopApp"
+
+[tasks.format]
+description = "Format all Java sources with Spotless (Google Java Format)"
+run = "mvn spotless:apply"
+
+[tasks.format-check]
+description = "Check Java formatting with Spotless"
+run = "mvn spotless:check"
+
+[tasks.sbom]
+description = "Generate CycloneDX SBOM (target/bom.json and target/bom.xml)"
+run = "mvn cyclonedx:makeAggregateBom"
+
+[tasks.clean]
+description = "Clean Maven build output"
+run = "mvn clean"

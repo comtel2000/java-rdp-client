@@ -1,0 +1,18 @@
+java-rdp-client
+Copyright 2026 comtel2000
+
+This product includes software developed by comtel2000
+(https://github.com/comtel2000/java-rdp-client) and is licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+Runtime Dependencies
+--------------------
+
+This product has zero external runtime dependencies (pure Java SE 21 standard library only).
+
+Test Dependencies (not distributed)
+-----------------------------------
+
+* JUnit Jupiter (https://junit.org/)
+  Copyright JUnit Contributors
+  Licensed under the Eclipse Public License v2.0 (EPL-2.0).
