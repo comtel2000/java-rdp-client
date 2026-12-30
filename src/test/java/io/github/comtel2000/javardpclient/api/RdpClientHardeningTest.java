@@ -35,18 +35,28 @@ class RdpClientHardeningTest {
       }
       assertEquals(RdpCapabilities.POINTER_CACHE_SIZE, client.cursorCacheSize());
 
-      // Touch index 15 (still inside LRU cache) via FASTPATH_UPDATETYPE_CACHED
+      // Touch index 10 (the current oldest retained entry in 10..34) via
+      // FASTPATH_UPDATETYPE_CACHED
       int beforeCached = emittedCacheIndices.size();
-      byte[] cachedRef = buildFastPathCachedPointer(15);
+      byte[] cachedRef = buildFastPathCachedPointer(10);
       client.handleFastPathOutput(null, cachedRef, 0, cachedRef.length);
       assertEquals(beforeCached + 1, emittedCacheIndices.size());
-      assertEquals(15, emittedCacheIndices.get(emittedCacheIndices.size() - 1));
+      assertEquals(10, emittedCacheIndices.get(emittedCacheIndices.size() - 1));
 
-      // Verify oldest index (0) was evicted
-      int beforeEvicted = emittedCacheIndices.size();
-      byte[] evictedRef = buildFastPathCachedPointer(0);
-      client.handleFastPathOutput(null, evictedRef, 0, evictedRef.length);
-      assertEquals(beforeEvicted, emittedCacheIndices.size());
+      // Inserting one more new entry must evict 11 (next oldest) while preserving 10 (LRU)
+      byte[] extra = buildFastPathColorPointer(100);
+      client.handleFastPathOutput(null, extra, 0, extra.length);
+      assertEquals(RdpCapabilities.POINTER_CACHE_SIZE, client.cursorCacheSize());
+
+      int beforeRecheckTen = emittedCacheIndices.size();
+      client.handleFastPathOutput(null, cachedRef, 0, cachedRef.length);
+      assertEquals(beforeRecheckTen + 1, emittedCacheIndices.size());
+      assertEquals(10, emittedCacheIndices.get(emittedCacheIndices.size() - 1));
+
+      int beforeEvictedEleven = emittedCacheIndices.size();
+      byte[] evictedEleven = buildFastPathCachedPointer(11);
+      client.handleFastPathOutput(null, evictedEleven, 0, evictedEleven.length);
+      assertEquals(beforeEvictedEleven, emittedCacheIndices.size());
     }
   }
 

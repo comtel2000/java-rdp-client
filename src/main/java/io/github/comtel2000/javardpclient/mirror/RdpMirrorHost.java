@@ -291,9 +291,9 @@ public final class RdpMirrorHost implements AutoCloseable {
     try (InputStream in = RdpMirrorHost.class.getResourceAsStream(SCRIPT_RESOURCE)) {
       if (in != null) {
         Path tmp = Files.createTempFile("java-rdp-client-mirror-", ".ps1");
-        Files.write(tmp, in.readAllBytes());
-        tmp.toFile().deleteOnExit();
         this.tempScriptPath = tmp;
+        tmp.toFile().deleteOnExit();
+        Files.write(tmp, in.readAllBytes());
         return tmp;
       }
     }

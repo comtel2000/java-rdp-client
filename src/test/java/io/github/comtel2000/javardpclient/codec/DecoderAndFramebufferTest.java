@@ -70,6 +70,19 @@ class DecoderAndFramebufferTest {
     for (int i = 0; i < 4; i++) {
       assertEquals(0xFFFF0000, out16[i]);
     }
+
+    // Truncated 24-bit COLOR_RUN inside a larger shared buffer must not read stale trailing bytes
+    byte[] sharedBuf =
+        new byte[] {
+          (byte) ((3 << 5) | 2), // REGULAR_COLOR_RUN, count=2 (needs 3 color bytes)
+          0x11, // truncated after 1 byte
+          (byte) 0xAA,
+          (byte) 0xBB,
+          (byte) 0xCC // stale trailing bytes beyond slice end
+        };
+    int[] truncatedOut = dec.decode(sharedBuf, 0, 2, 2, 1, 24, true, false, false);
+    assertEquals(0xFF000000, truncatedOut[0]);
+    assertEquals(0xFF000000, truncatedOut[1]);
   }
 
   @Test

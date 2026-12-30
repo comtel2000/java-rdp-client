@@ -176,13 +176,13 @@ public final class RleBitmapDecoder {
         int low = hdr & 0x0F;
         if (hdr >= LITE_DITHERED_RUN) {
           code = LITE_DITHERED_RUN;
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low;
         } else if (hdr >= LITE_SET_FG_FG_RUN) {
           code = MEGA_MEGA_SET_FG_RUN;
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low;
         } else {
           code = MEGA_MEGA_SET_FGBG_IMAGE;
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low * 8;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low * 8;
         }
       } else if (hdr >= 0xF0) {
         code = hdr;
@@ -193,8 +193,8 @@ public final class RleBitmapDecoder {
                   MEGA_MEGA_COLOR_RUN,
                   MEGA_MEGA_COLOR_IMAGE,
                   MEGA_MEGA_SET_FG_RUN ->
-                  readU16LE(src, pos);
-              case MEGA_MEGA_FGBG_IMAGE, MEGA_MEGA_SET_FGBG_IMAGE -> readU16LE(src, pos);
+                  readU16LE(src, pos, end);
+              case MEGA_MEGA_FGBG_IMAGE, MEGA_MEGA_SET_FGBG_IMAGE -> readU16LE(src, pos, end);
               case SPECIAL_FGBG_1, SPECIAL_FGBG_2 -> 8;
               case WHITE, BLACK -> 1;
               default -> 0;
@@ -207,9 +207,9 @@ public final class RleBitmapDecoder {
         int low = hdr & 0x1F;
         code = opcode;
         if (opcode == REGULAR_FGBG_IMAGE) {
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low * 8;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low * 8;
         } else {
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 32 : low;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 32 : low;
         }
       }
 
@@ -226,13 +226,13 @@ public final class RleBitmapDecoder {
         insertFgPel = false;
         switch (code) {
           case MEGA_MEGA_SET_FG_RUN -> {
-            fgPel = readU16LE(src, pos);
+            fgPel = readU16LE(src, pos, end);
             pos += 2;
             writeFgPel = true;
           }
           case REGULAR_FG_RUN, MEGA_MEGA_FG_RUN -> writeFgPel = true;
           case REGULAR_COLOR_RUN, MEGA_MEGA_COLOR_RUN -> {
-            int color = readU16LE(src, pos);
+            int color = readU16LE(src, pos, end);
             pos += 2;
             for (int i = 0; i < runLen && dst < total; i++) {
               temp[dst++] = color;
@@ -240,18 +240,18 @@ public final class RleBitmapDecoder {
           }
           case REGULAR_COLOR_IMAGE, MEGA_MEGA_COLOR_IMAGE -> {
             for (int i = 0; i < runLen && dst < total && pos + 1 < end; i++) {
-              temp[dst++] = readU16LE(src, pos);
+              temp[dst++] = readU16LE(src, pos, end);
               pos += 2;
             }
           }
           case MEGA_MEGA_SET_FGBG_IMAGE -> {
-            fgPel = readU16LE(src, pos);
+            fgPel = readU16LE(src, pos, end);
             pos += 2;
-            dst = applyFgBgMask(src, pos, runLen, fgPel, width, firstLine, temp, dst, total);
+            dst = applyFgBgMask(src, pos, end, runLen, fgPel, width, firstLine, temp, dst, total);
             pos += (runLen + 7) / 8;
           }
           case REGULAR_FGBG_IMAGE, MEGA_MEGA_FGBG_IMAGE -> {
-            dst = applyFgBgMask(src, pos, runLen, fgPel, width, firstLine, temp, dst, total);
+            dst = applyFgBgMask(src, pos, end, runLen, fgPel, width, firstLine, temp, dst, total);
             pos += (runLen + 7) / 8;
           }
           case SPECIAL_FGBG_1 -> {
@@ -261,8 +261,8 @@ public final class RleBitmapDecoder {
             dst = applyFgBgByte(0x05, 8, fgPel, width, firstLine, temp, dst, total);
           }
           case LITE_DITHERED_RUN -> {
-            int c1 = readU16LE(src, pos);
-            int c2 = readU16LE(src, pos + 2);
+            int c1 = readU16LE(src, pos, end);
+            int c2 = readU16LE(src, pos + 2, end);
             pos += 4;
             for (int i = 0; i < runLen && dst < total; i++) {
               temp[dst++] = c1;
@@ -334,13 +334,13 @@ public final class RleBitmapDecoder {
         int low = hdr & 0x0F;
         if (hdr >= LITE_DITHERED_RUN) {
           code = LITE_DITHERED_RUN;
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low;
         } else if (hdr >= LITE_SET_FG_FG_RUN) {
           code = MEGA_MEGA_SET_FG_RUN;
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low;
         } else {
           code = MEGA_MEGA_SET_FGBG_IMAGE;
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low * 8;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low * 8;
         }
       } else if (hdr >= 0xF0) {
         code = hdr;
@@ -353,7 +353,7 @@ public final class RleBitmapDecoder {
                   MEGA_MEGA_SET_FG_RUN,
                   MEGA_MEGA_FGBG_IMAGE,
                   MEGA_MEGA_SET_FGBG_IMAGE ->
-                  readU16LE(src, pos);
+                  readU16LE(src, pos, end);
               case SPECIAL_FGBG_1, SPECIAL_FGBG_2 -> 8;
               case WHITE, BLACK -> 1;
               default -> 0;
@@ -366,9 +366,9 @@ public final class RleBitmapDecoder {
         int low = hdr & 0x1F;
         code = opcode;
         if (opcode == REGULAR_FGBG_IMAGE) {
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 1 : low * 8;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 1 : low * 8;
         } else {
-          runLen = low == 0 ? (src[pos++] & 0xFF) + 32 : low;
+          runLen = low == 0 ? (pos < end ? (src[pos++] & 0xFF) : 0) + 32 : low;
         }
       }
 
@@ -385,13 +385,13 @@ public final class RleBitmapDecoder {
         insertFgPel = false;
         switch (code) {
           case MEGA_MEGA_SET_FG_RUN -> {
-            fgPel = readU24LE(src, pos);
+            fgPel = readU24LE(src, pos, end);
             pos += 3;
             writeFgPel = true;
           }
           case REGULAR_FG_RUN, MEGA_MEGA_FG_RUN -> writeFgPel = true;
           case REGULAR_COLOR_RUN, MEGA_MEGA_COLOR_RUN -> {
-            int color = readU24LE(src, pos);
+            int color = readU24LE(src, pos, end);
             pos += 3;
             for (int i = 0; i < runLen && dst < total; i++) {
               temp[dst++] = color;
@@ -399,18 +399,18 @@ public final class RleBitmapDecoder {
           }
           case REGULAR_COLOR_IMAGE, MEGA_MEGA_COLOR_IMAGE -> {
             for (int i = 0; i < runLen && dst < total && pos + 2 < end; i++) {
-              temp[dst++] = readU24LE(src, pos);
+              temp[dst++] = readU24LE(src, pos, end);
               pos += 3;
             }
           }
           case MEGA_MEGA_SET_FGBG_IMAGE -> {
-            fgPel = readU24LE(src, pos);
+            fgPel = readU24LE(src, pos, end);
             pos += 3;
-            dst = applyFgBgMask(src, pos, runLen, fgPel, width, firstLine, temp, dst, total);
+            dst = applyFgBgMask(src, pos, end, runLen, fgPel, width, firstLine, temp, dst, total);
             pos += (runLen + 7) / 8;
           }
           case REGULAR_FGBG_IMAGE, MEGA_MEGA_FGBG_IMAGE -> {
-            dst = applyFgBgMask(src, pos, runLen, fgPel, width, firstLine, temp, dst, total);
+            dst = applyFgBgMask(src, pos, end, runLen, fgPel, width, firstLine, temp, dst, total);
             pos += (runLen + 7) / 8;
           }
           case SPECIAL_FGBG_1 ->
@@ -418,8 +418,8 @@ public final class RleBitmapDecoder {
           case SPECIAL_FGBG_2 ->
               dst = applyFgBgByte(0x05, 8, fgPel, width, firstLine, temp, dst, total);
           case LITE_DITHERED_RUN -> {
-            int c1 = readU24LE(src, pos);
-            int c2 = readU24LE(src, pos + 3);
+            int c1 = readU24LE(src, pos, end);
+            int c2 = readU24LE(src, pos + 3, end);
             pos += 6;
             for (int i = 0; i < runLen && dst < total; i++) {
               temp[dst++] = c1;
@@ -588,6 +588,7 @@ public final class RleBitmapDecoder {
   private static int applyFgBgMask(
       byte[] src,
       int pos,
+      int end,
       int runLen,
       int fgPel,
       int width,
@@ -597,7 +598,7 @@ public final class RleBitmapDecoder {
       int total) {
     int remaining = runLen;
     int p = pos;
-    while (remaining > 0 && dst < total && p < src.length) {
+    while (remaining > 0 && dst < total && p < end) {
       int mask = src[p++] & 0xFF;
       int bits = Math.min(8, remaining);
       dst = applyFgBgByte(mask, bits, fgPel, width, firstLine, temp, dst, total);
@@ -615,15 +616,15 @@ public final class RleBitmapDecoder {
     return dst;
   }
 
-  private static int readU16LE(byte[] src, int pos) {
-    if (pos + 1 >= src.length) {
+  private static int readU16LE(byte[] src, int pos, int end) {
+    if (pos + 1 >= end) {
       return 0;
     }
     return (src[pos] & 0xFF) | ((src[pos + 1] & 0xFF) << 8);
   }
 
-  private static int readU24LE(byte[] src, int pos) {
-    if (pos + 2 >= src.length) {
+  private static int readU24LE(byte[] src, int pos, int end) {
+    if (pos + 2 >= end) {
       return 0;
     }
     // In 24bpp BGR, byte0=B, byte1=G, byte2=R -> return 0x00RRGGBB
