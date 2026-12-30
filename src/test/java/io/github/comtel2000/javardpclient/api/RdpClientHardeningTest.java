@@ -28,4 +28,26 @@ class RdpClientHardeningTest {
       assertEquals(RdpSessionState.DISCONNECTED, client.state());
     }
   }
+
+  @Test
+  void staleGenerationCannotOverwriteNewSessionState() {
+    RdpConnectionConfig cfg =
+        RdpConnectionConfig.builder("127.0.0.1")
+            .desktopSize(1280, 800)
+            .trustVerifier(TrustVerifier.trustAll())
+            .build();
+    try (RdpClient client = new RdpClient(cfg)) {
+      long gen0 = client.currentGeneration();
+      client.disconnect();
+      long gen1 = client.currentGeneration();
+      assertTrue(gen1 > gen0);
+
+      assertNotNull(client.transitionState(gen1, RdpSessionState.CONNECTED));
+      assertEquals(RdpSessionState.CONNECTED, client.state());
+
+      // Stale generation (e.g. concurrent older disconnect finishing later) must be ignored
+      assertNull(client.transitionState(gen0, RdpSessionState.DISCONNECTED));
+      assertEquals(RdpSessionState.CONNECTED, client.state());
+    }
+  }
 }

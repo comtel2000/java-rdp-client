@@ -118,17 +118,23 @@ public final class RdpClient implements AutoCloseable {
   public void disconnect() {
     TpktTransport tr;
     boolean wasRunning;
+    long disconnectGen;
+    RdpSessionState disconnectingFrom = null;
     synchronized (sessionLifecycleLock) {
-      sessionGeneration.incrementAndGet();
+      disconnectGen = sessionGeneration.incrementAndGet();
       wasRunning = running.getAndSet(false);
       tr = this.transport;
       this.transport = null;
       cursorCache.clear();
       fragmentBuffer.reset();
       fragmentUpdateCode = -1;
+      if ((wasRunning || tr != null) && this.state != RdpSessionState.DISCONNECTING) {
+        disconnectingFrom = this.state;
+        this.state = RdpSessionState.DISCONNECTING;
+      }
     }
-    if (wasRunning || tr != null) {
-      setState(RdpSessionState.DISCONNECTING);
+    if (disconnectingFrom != null) {
+      notifyStateChanged(disconnectingFrom, RdpSessionState.DISCONNECTING);
     }
     if (tr != null) {
       try {
@@ -136,9 +142,12 @@ public final class RdpClient implements AutoCloseable {
       } catch (IOException ignored) {
       }
     }
-    setState(RdpSessionState.DISCONNECTED);
-    for (RdpSessionListener l : listeners) {
-      l.onDisconnected("Disconnected by client");
+    RdpSessionState disconnectedFrom = transitionState(disconnectGen, RdpSessionState.DISCONNECTED);
+    if (disconnectedFrom != null) {
+      notifyStateChanged(disconnectedFrom, RdpSessionState.DISCONNECTED);
+      for (RdpSessionListener l : listeners) {
+        l.onDisconnected("Disconnected by client");
+      }
     }
   }
 
@@ -192,15 +201,24 @@ public final class RdpClient implements AutoCloseable {
   }
 
   private void sendFastPathInput(byte[] packet) {
-    TpktTransport tr = this.transport;
-    if (tr == null) {
-      return;
+    TpktTransport tr;
+    long gen;
+    synchronized (sessionLifecycleLock) {
+      tr = this.transport;
+      gen = sessionGeneration.get();
+      if (state != RdpSessionState.CONNECTED || tr == null || !running.get()) {
+        return;
+      }
     }
     try {
       tr.writeRawPacket(packet);
     } catch (IOException e) {
-      if (running.get()) {
-        handleFatalError("Input send failed: " + e.getMessage(), e);
+      boolean reportError;
+      synchronized (sessionLifecycleLock) {
+        reportError = this.transport == tr && isCurrentSession(gen);
+      }
+      if (reportError) {
+        handleFatalError(gen, "Input send failed: " + e.getMessage(), e);
       }
     }
   }
@@ -209,13 +227,17 @@ public final class RdpClient implements AutoCloseable {
     return running.get() && sessionGeneration.get() == generation;
   }
 
+  long currentGeneration() {
+    return sessionGeneration.get();
+  }
+
   private void runSession(long generation) {
     TpktTransport tr = null;
     try {
       if (!isCurrentSession(generation)) {
         return;
       }
-      setState(RdpSessionState.CONNECTING);
+      setState(generation, RdpSessionState.CONNECTING);
       tr = new TpktTransport(config.host(), config.port());
       boolean registered;
       synchronized (sessionLifecycleLock) {
@@ -245,18 +267,18 @@ public final class RdpClient implements AutoCloseable {
 
       // 2. TLS & CredSSP (NLA)
       if ((selectedProtocol & (X224Codec.PROTOCOL_HYBRID | X224Codec.PROTOCOL_HYBRID_EX)) != 0) {
-        setState(RdpSessionState.AUTHENTICATING);
+        setState(generation, RdpSessionState.AUTHENTICATING);
         byte[] serverPubKey = tr.upgradeToTls(config.trustVerifier());
         CredSspClient.authenticate(tr.rawInputStream(), tr.rawOutputStream(), config, serverPubKey);
       } else if ((selectedProtocol & X224Codec.PROTOCOL_SSL) != 0) {
-        setState(RdpSessionState.AUTHENTICATING);
+        setState(generation, RdpSessionState.AUTHENTICATING);
         tr.upgradeToTls(config.trustVerifier());
       } else {
         throw new IOException(
             "Server selected unencrypted Standard RDP security, which is not supported");
       }
 
-      setState(RdpSessionState.NEGOTIATING);
+      setState(generation, RdpSessionState.NEGOTIATING);
 
       // 3. MCS Connect-Initial / Connect-Response with GCC Conference Data
       List<String> requestedChannels =
@@ -307,7 +329,7 @@ public final class RdpClient implements AutoCloseable {
           }
           McsCodec.SendDataIndication ind = McsCodec.parseDomainMcsPdu(mcsData);
           if (ind.channelId() == ioChannelId) {
-            handleSlowPathIoData(tr, ind.data());
+            handleSlowPathIoData(tr, generation, ind.data());
           } else if (encomspChannelId >= 0 && ind.channelId() == encomspChannelId) {
             EncomspCodec.ParticipantEvent ev = EncomspCodec.parseChannelPdu(ind.data());
             if (ev != null
@@ -327,7 +349,8 @@ public final class RdpClient implements AutoCloseable {
         reportError = tr != null && this.transport == tr && isCurrentSession(generation);
       }
       if (reportError) {
-        handleFatalError(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(), t);
+        handleFatalError(
+            generation, t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName(), t);
       }
     } finally {
       synchronized (sessionLifecycleLock) {
@@ -366,7 +389,8 @@ public final class RdpClient implements AutoCloseable {
         X224Codec.wrapData(McsCodec.buildSendDataRequest(userChannelId, channelId, payload)));
   }
 
-  private void handleSlowPathIoData(TpktTransport tr, byte[] data) throws IOException {
+  private void handleSlowPathIoData(TpktTransport tr, long generation, byte[] data)
+      throws IOException {
     if (data.length < 4) {
       return;
     }
@@ -393,10 +417,11 @@ public final class RdpClient implements AutoCloseable {
       ByteReader body = r.slice(totalLen - 6);
 
       switch (pduType) {
-        case RdpConstants.PDUTYPE_DEMANDACTIVEPDU -> handleDemandActive(tr, body, pduSource);
+        case RdpConstants.PDUTYPE_DEMANDACTIVEPDU ->
+            handleDemandActive(tr, generation, body, pduSource);
         case RdpConstants.PDUTYPE_DEACTIVATEALLPDU -> {
           demandActiveReceived = false;
-          setState(RdpSessionState.NEGOTIATING);
+          setState(generation, RdpSessionState.NEGOTIATING);
         }
         case RdpConstants.PDUTYPE_DATAPDU -> handleShareDataPdu(tr, body);
         default -> {
@@ -429,7 +454,7 @@ public final class RdpClient implements AutoCloseable {
     }
   }
 
-  private void handleDemandActive(TpktTransport tr, ByteReader body, int pduSource)
+  private void handleDemandActive(TpktTransport tr, long generation, ByteReader body, int pduSource)
       throws IOException {
     RdpPdus.DemandActiveInfo info = RdpPdus.parseDemandActive(body, pduSource);
     this.shareId = info.shareId();
@@ -456,7 +481,7 @@ public final class RdpClient implements AutoCloseable {
         tr, ioChannelId, RdpPdus.buildControlPdu(userChannelId, shareId, 1)); // REQUEST_CONTROL
     sendMcsData(tr, ioChannelId, RdpPdus.buildFontListPdu(userChannelId, shareId));
 
-    setState(RdpSessionState.CONNECTED);
+    setState(generation, RdpSessionState.CONNECTED);
     String codecBase = config.enableRfx() ? "RemoteFX/Surface" : "RLE/Bitmap";
     activeCodec = config.isMirrorMode() ? "Mirror (" + codecBase + ")" : codecBase;
     sendMcsData(
@@ -846,20 +871,37 @@ public final class RdpClient implements AutoCloseable {
     }
   }
 
-  private void setState(RdpSessionState next) {
-    RdpSessionState prev = this.state;
-    if (prev != next) {
-      this.state = next;
-      for (RdpSessionListener l : listeners) {
-        l.onStateChanged(prev, next);
-      }
+  private void setState(long expectedGeneration, RdpSessionState next) {
+    RdpSessionState prev = transitionState(expectedGeneration, next);
+    if (prev != null) {
+      notifyStateChanged(prev, next);
     }
   }
 
-  private void handleFatalError(String message, Throwable cause) {
-    setState(RdpSessionState.ERROR);
+  RdpSessionState transitionState(long expectedGeneration, RdpSessionState next) {
+    synchronized (sessionLifecycleLock) {
+      if (sessionGeneration.get() != expectedGeneration || this.state == next) {
+        return null;
+      }
+      RdpSessionState prev = this.state;
+      this.state = next;
+      return prev;
+    }
+  }
+
+  private void notifyStateChanged(RdpSessionState prev, RdpSessionState next) {
     for (RdpSessionListener l : listeners) {
-      l.onError(message, cause);
+      l.onStateChanged(prev, next);
+    }
+  }
+
+  private void handleFatalError(long expectedGeneration, String message, Throwable cause) {
+    RdpSessionState prev = transitionState(expectedGeneration, RdpSessionState.ERROR);
+    if (prev != null) {
+      notifyStateChanged(prev, RdpSessionState.ERROR);
+      for (RdpSessionListener l : listeners) {
+        l.onError(message, cause);
+      }
     }
   }
 
