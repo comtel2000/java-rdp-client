@@ -34,6 +34,8 @@ class MirrorAndRaTest {
     assertEquals("abc=", inv.kh());
     assertEquals("sha256:def=", inv.kh2());
     assertArrayEquals(sampleCert, inv.certificateDer());
+    assertFalse(inv.trustVerifier().isSystemVerifier());
+    assertFalse(inv.trustVerifier().enforceHostname());
     assertEquals(3, inv.endpoints().size());
     assertEquals(new RaInvitation.Endpoint("192.168.178.47", 3391), inv.bestEndpoint());
     List<RaInvitation.Endpoint> ranked = inv.rankedEndpoints();

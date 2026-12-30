@@ -11,6 +11,8 @@ import java.util.Arrays;
  */
 public final class RdpCapabilities {
 
+  public static final int MAX_FRAGMENT_SIZE = 16 * 1024 * 1024;
+
   public static final int CAPSTYPE_GENERAL = 1;
   public static final int CAPSTYPE_BITMAP = 2;
   public static final int CAPSTYPE_ORDER = 3;
@@ -113,9 +115,7 @@ public final class RdpCapabilities {
     writeSound(w);
     count++;
 
-    long maxFragSize =
-        Math.max(0x0100_0000L, serverCaps != null ? serverCaps.serverMaxRequestSize() : 0L);
-    writeMultiFragmentUpdate(w, maxFragSize);
+    writeMultiFragmentUpdate(w, MAX_FRAGMENT_SIZE);
     count++;
     writeLargePointer(w);
     count++;
