@@ -83,95 +83,117 @@ public final class RdpMirrorHost implements AutoCloseable {
    * Launches the Windows {@code IRDPSRAPISharingSession} COM host and blocks until the invitation
    * XML is published and ready for incoming viewer connections.
    */
+  @FunctionalInterface
+  interface ProcessLauncher {
+    Process launch(List<String> command) throws IOException;
+  }
+
   public synchronized RdpMirrorHost start() throws IOException {
     if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
       throw new UnsupportedOperationException(
           "RdpMirrorHost requires a Windows guest OS (RdpComApi.RDPSession)");
     }
+    return startWithLauncher(cmd -> {
+      ProcessBuilder pb = new ProcessBuilder(cmd);
+      pb.redirectErrorStream(true);
+      return pb.start();
+    });
+  }
+
+  synchronized RdpMirrorHost startWithLauncher(ProcessLauncher launcher) throws IOException {
     if (process != null && process.isAlive()) {
       return this;
     }
     closed.set(false);
-    Path script = resolveScriptPath();
-    List<String> cmd = buildCommand(script);
+    try {
+      Path script = resolveScriptPath();
+      List<String> cmd = buildCommand(script);
+      Process p = launcher.launch(cmd);
+      this.process = p;
 
-    ProcessBuilder pb = new ProcessBuilder(cmd);
-    pb.redirectErrorStream(true);
-    Process p = pb.start();
-    this.process = p;
+      CountDownLatch readyLatch = new CountDownLatch(1);
+      AtomicReference<String> xmlRef = new AtomicReference<>();
+      AtomicReference<String> passRef = new AtomicReference<>(password);
+      StringBuilder startupLogs = new StringBuilder();
 
-    CountDownLatch readyLatch = new CountDownLatch(1);
-    AtomicReference<String> xmlRef = new AtomicReference<>();
-    AtomicReference<String> passRef = new AtomicReference<>(password);
-    StringBuilder startupLogs = new StringBuilder();
-
-    Thread readerThread =
-        new Thread(
-            () -> {
-              try (BufferedReader br =
-                  new BufferedReader(
-                      new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                  if (line.startsWith("INVITATION_XML:")) {
-                    xmlRef.set(line.substring("INVITATION_XML:".length()).trim());
-                  } else if (line.startsWith("PASSWORD:")) {
-                    passRef.set(line.substring("PASSWORD:".length()).trim());
-                  } else if ("READY".equals(line.trim())) {
-                    readyLatch.countDown();
-                  } else {
-                    if (readyLatch.getCount() > 0) {
-                      synchronized (startupLogs) {
-                        startupLogs.append(line).append(System.lineSeparator());
+      Thread readerThread =
+          new Thread(
+              () -> {
+                try (BufferedReader br =
+                    new BufferedReader(
+                        new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                  String line;
+                  while ((line = br.readLine()) != null) {
+                    if (line.startsWith("INVITATION_XML:")) {
+                      xmlRef.set(line.substring("INVITATION_XML:".length()).trim());
+                    } else if (line.startsWith("PASSWORD:")) {
+                      passRef.set(line.substring("PASSWORD:".length()).trim());
+                    } else if ("READY".equals(line.trim())) {
+                      readyLatch.countDown();
+                    } else {
+                      if (readyLatch.getCount() > 0) {
+                        synchronized (startupLogs) {
+                          startupLogs.append(line).append(System.lineSeparator());
+                        }
+                      }
+                      if (eventListener != null) {
+                        eventListener.accept(line);
                       }
                     }
-                    if (eventListener != null) {
-                      eventListener.accept(line);
-                    }
                   }
+                } catch (IOException e) {
+                  if (!closed.get() && eventListener != null) {
+                    eventListener.accept("HOST_IO_ERROR:" + e.getMessage());
+                  }
+                } finally {
+                  readyLatch.countDown();
                 }
-              } catch (IOException e) {
-                if (!closed.get() && eventListener != null) {
-                  eventListener.accept("HOST_IO_ERROR:" + e.getMessage());
-                }
-              } finally {
-                readyLatch.countDown();
-              }
-            },
-            "rdp-mirror-host-stdout");
-    readerThread.setDaemon(true);
-    readerThread.start();
+              },
+              "rdp-mirror-host-stdout");
+      readerThread.setDaemon(true);
+      readerThread.start();
 
-    boolean completed;
-    try {
-      completed = readyLatch.await(startupTimeoutMs, TimeUnit.MILLISECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      close();
-      throw new IOException("Interrupted waiting for mirror host startup", e);
-    }
-
-    String xml = xmlRef.get();
-    if (!completed || xml == null || xml.isBlank()) {
-      String diag;
-      synchronized (startupLogs) {
-        diag = startupLogs.toString().trim();
+      boolean completed;
+      try {
+        completed = readyLatch.await(startupTimeoutMs, TimeUnit.MILLISECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IOException("Interrupted waiting for mirror host startup", e);
       }
+
+      String xml = xmlRef.get();
+      if (!completed || xml == null || xml.isBlank()) {
+        String diag;
+        synchronized (startupLogs) {
+          diag = startupLogs.toString().trim();
+        }
+        throw new IOException(
+            "Mirror host failed to start within "
+                + startupTimeoutMs
+                + " ms"
+                + (diag.isEmpty() ? "" : ": " + diag));
+      }
+
+      this.invitation = RaInvitation.parse(xml);
+      this.resolvedPassword = passRef.get();
+
+      if (httpPort > 0) {
+        startHttpServer(xml);
+      }
+      return this;
+    } catch (Throwable t) {
       close();
-      throw new IOException(
-          "Mirror host failed to start within "
-              + startupTimeoutMs
-              + " ms"
-              + (diag.isEmpty() ? "" : ": " + diag));
+      if (t instanceof IOException ioe) {
+        throw ioe;
+      }
+      if (t instanceof RuntimeException re) {
+        throw re;
+      }
+      if (t instanceof Error err) {
+        throw err;
+      }
+      throw new IOException("Mirror host failed to start: " + t.getMessage(), t);
     }
-
-    this.invitation = RaInvitation.parse(xml);
-    this.resolvedPassword = passRef.get();
-
-    if (httpPort > 0) {
-      startHttpServer(xml);
-    }
-    return this;
   }
 
   public RaInvitation invitation() {
@@ -285,27 +307,32 @@ public final class RdpMirrorHost implements AutoCloseable {
   private void startHttpServer(String xml) throws IOException {
     byte[] body = xml.getBytes(StandardCharsets.UTF_8);
     HttpServer server = HttpServer.create(new InetSocketAddress(httpPort), 0);
-    server.createContext(
-        "/invitation",
-        exchange -> {
-          exchange.getResponseHeaders().set("Content-Type", "application/xml; charset=utf-8");
-          exchange.sendResponseHeaders(200, body.length);
-          try (OutputStream os = exchange.getResponseBody()) {
-            os.write(body);
-          }
-        });
-    server.createContext(
-        "/health",
-        exchange -> {
-          byte[] ok = "OK\n".getBytes(StandardCharsets.UTF_8);
-          exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
-          exchange.sendResponseHeaders(200, ok.length);
-          try (OutputStream os = exchange.getResponseBody()) {
-            os.write(ok);
-          }
-        });
-    server.start();
-    this.httpServer = server;
+    try {
+      server.createContext(
+          "/invitation",
+          exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "application/xml; charset=utf-8");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+              os.write(body);
+            }
+          });
+      server.createContext(
+          "/health",
+          exchange -> {
+            byte[] ok = "OK\n".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+            exchange.sendResponseHeaders(200, ok.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+              os.write(ok);
+            }
+          });
+      server.start();
+      this.httpServer = server;
+    } catch (Throwable t) {
+      server.stop(0);
+      throw t;
+    }
   }
 
   private static String generateRandomPassword() {

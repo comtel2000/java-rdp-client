@@ -174,5 +174,24 @@ class DecoderAndFramebufferTest {
     assertNotNull(cursor);
     assertEquals(0x00000000, cursor.getRGB(0, 0)); // transparent
     assertEquals(0xFF000000, cursor.getRGB(16, 16)); // visible I-beam pixel
+
+    // Verify slice overload with non-zero offsets and 32bpp BGRA pixels
+    byte[] paddedXor = new byte[128];
+    // (0,1) bottom row in bottom-up mask -> offset 10 + 0: blue
+    paddedXor[10] = (byte) 0xFF;
+    paddedXor[11] = 0x00;
+    paddedXor[12] = 0x00;
+    paddedXor[13] = (byte) 0x80;
+    // (0,0) top row in bottom-up mask -> offset 10 + 8: red
+    paddedXor[18] = 0x00;
+    paddedXor[19] = 0x00;
+    paddedXor[20] = (byte) 0xFF;
+    paddedXor[21] = (byte) 0xFF;
+    byte[] paddedAnd = new byte[32];
+    java.awt.image.BufferedImage cursor32 =
+        PointerDecoder.decodeCursor(2, 2, 32, paddedXor, 10, 16, paddedAnd, 4, 4);
+    assertNotNull(cursor32);
+    assertEquals(0xFFFF0000, cursor32.getRGB(0, 0));
+    assertEquals(0x800000FF, cursor32.getRGB(0, 1));
   }
 }
