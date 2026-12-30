@@ -13,6 +13,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
@@ -21,6 +22,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 
 /**
@@ -37,6 +39,8 @@ public final class TpktTransport implements Closeable {
   private SSLSocket tlsSocket;
   private DataInputStream in;
   private BufferedOutputStream out;
+  private volatile boolean closed;
+  private final Object lifecycleLock = new Object();
 
   private final Object writeLock = new Object();
   private final AtomicLong bytesReceived = new AtomicLong();
@@ -48,14 +52,26 @@ public final class TpktTransport implements Closeable {
   }
 
   public void connect(int timeoutMs) throws IOException {
-    Socket sock = new Socket();
-    sock.setTcpNoDelay(true);
-    sock.setReceiveBufferSize(256 * 1024);
-    sock.setSendBufferSize(64 * 1024);
+    Socket sock;
+    synchronized (lifecycleLock) {
+      if (closed) {
+        throw new IOException("Transport is closed");
+      }
+      sock = new Socket();
+      sock.setTcpNoDelay(true);
+      sock.setReceiveBufferSize(256 * 1024);
+      sock.setSendBufferSize(64 * 1024);
+      this.rawSocket = sock;
+    }
     sock.connect(new InetSocketAddress(host, port), timeoutMs);
-    this.rawSocket = sock;
-    this.in = new DataInputStream(new BufferedInputStream(sock.getInputStream(), 65536));
-    this.out = new BufferedOutputStream(sock.getOutputStream(), 16384);
+    synchronized (lifecycleLock) {
+      if (closed) {
+        sock.close();
+        throw new IOException("Transport is closed");
+      }
+      this.in = new DataInputStream(new BufferedInputStream(sock.getInputStream(), 65536));
+      this.out = new BufferedOutputStream(sock.getOutputStream(), 16384);
+    }
   }
 
   /**
@@ -65,6 +81,22 @@ public final class TpktTransport implements Closeable {
   public byte[] upgradeToTls(TrustVerifier trustVerifier) throws IOException {
     try {
       final X509Certificate[][] capturedChain = new X509Certificate[1][];
+      final X509TrustManager[] platformTrustManager = new X509TrustManager[1];
+      boolean systemVerifier = trustVerifier == null || trustVerifier.isSystemVerifier();
+      if (systemVerifier) {
+        TrustManagerFactory tmf =
+            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init((KeyStore) null);
+        for (TrustManager tm : tmf.getTrustManagers()) {
+          if (tm instanceof X509TrustManager x509TrustManager) {
+            platformTrustManager[0] = x509TrustManager;
+            break;
+          }
+        }
+        if (platformTrustManager[0] == null) {
+          throw new CertificateException("Platform X509 trust manager unavailable");
+        }
+      }
       TrustManager[] tm =
           new TrustManager[] {
             new X509TrustManager() {
@@ -75,7 +107,9 @@ public final class TpktTransport implements Closeable {
               public void checkServerTrusted(X509Certificate[] chain, String authType)
                   throws CertificateException {
                 capturedChain[0] = chain;
-                if (trustVerifier != null && !trustVerifier.verify(host, port, chain)) {
+                if (systemVerifier) {
+                  platformTrustManager[0].checkServerTrusted(chain, authType);
+                } else if (trustVerifier != null && !trustVerifier.verify(host, port, chain)) {
                   throw new CertificateException("Server certificate rejected by TrustVerifier");
                 }
               }
@@ -93,6 +127,13 @@ public final class TpktTransport implements Closeable {
       SSLSocket ssl = (SSLSocket) ctx.getSocketFactory().createSocket(rawSocket, host, port, true);
       ssl.setUseClientMode(true);
       ssl.setEnabledProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
+      if (trustVerifier == null
+          || trustVerifier.isSystemVerifier()
+          || trustVerifier.enforceHostname()) {
+        javax.net.ssl.SSLParameters sslParameters = ssl.getSSLParameters();
+        sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
+        ssl.setSSLParameters(sslParameters);
+      }
       ssl.startHandshake();
 
       this.tlsSocket = ssl;
@@ -193,25 +234,31 @@ public final class TpktTransport implements Closeable {
 
   @Override
   public void close() throws IOException {
-    IOException err = null;
-    if (tlsSocket != null) {
-      try {
-        tlsSocket.close();
-      } catch (IOException e) {
-        err = e;
+    synchronized (lifecycleLock) {
+      if (closed) {
+        return;
       }
-    }
-    if (rawSocket != null && !rawSocket.isClosed()) {
-      try {
-        rawSocket.close();
-      } catch (IOException e) {
-        if (err == null) {
+      closed = true;
+      IOException err = null;
+      if (tlsSocket != null) {
+        try {
+          tlsSocket.close();
+        } catch (IOException e) {
           err = e;
         }
       }
-    }
-    if (err != null) {
-      throw err;
+      if (rawSocket != null && !rawSocket.isClosed()) {
+        try {
+          rawSocket.close();
+        } catch (IOException e) {
+          if (err == null) {
+            err = e;
+          }
+        }
+      }
+      if (err != null) {
+        throw err;
+      }
     }
   }
 }

@@ -256,6 +256,9 @@ public final class RdpConnectionConfig {
       if (width < 200 || height < 200 || width > 8192 || height > 8192) {
         throw new IllegalArgumentException("Unsupported desktop size: " + width + "x" + height);
       }
+      if ((long) width * height > 33_554_432L) {
+        throw new IllegalArgumentException("Unsupported desktop size: " + width + "x" + height);
+      }
       this.desktopWidth = width & ~1;
       this.desktopHeight = height;
       return this;
@@ -328,7 +331,7 @@ public final class RdpConnectionConfig {
 
     public RdpConnectionConfig build() {
       if (trustVerifier == null) {
-        trustVerifier = invitation != null ? invitation.trustVerifier() : TrustVerifier.trustAll();
+        trustVerifier = invitation != null ? invitation.trustVerifier() : TrustVerifier.system();
       }
       return new RdpConnectionConfig(this);
     }

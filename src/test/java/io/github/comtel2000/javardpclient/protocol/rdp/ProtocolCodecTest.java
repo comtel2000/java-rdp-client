@@ -15,6 +15,20 @@ import org.junit.jupiter.api.Test;
 class ProtocolCodecTest {
 
   @Test
+  void connectionConfigUsesSystemTlsVerificationByDefault() {
+    RdpConnectionConfig cfg = RdpConnectionConfig.builder("winhost").desktopSize(1280, 800).build();
+    assertNotNull(cfg.trustVerifier());
+    assertTrue(cfg.trustVerifier().isSystemVerifier());
+
+    RdpConnectionConfig trusted =
+        RdpConnectionConfig.builder("winhost").trustVerifier((host, port, chain) -> true).build();
+    assertFalse(trusted.trustVerifier().isSystemVerifier());
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> RdpConnectionConfig.builder("winhost").desktopSize(8192, 8192));
+  }
+
+  @Test
   void x224ConnectionConfirmAndDataWrapUnwrap() throws IOException {
     byte[] cr =
         X224Codec.buildConnectionRequest(

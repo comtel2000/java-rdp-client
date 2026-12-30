@@ -60,7 +60,14 @@ public final class RleBitmapDecoder {
       boolean compressed,
       boolean hasRleHeader,
       boolean topDownUncompressed) {
-    int pixelCount = width * height;
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+      throw new IllegalArgumentException("Invalid bitmap dimensions: " + width + "x" + height);
+    }
+    long pixelCountLong = (long) width * height;
+    if (pixelCountLong > 33_554_432L) {
+      throw new IllegalArgumentException("Bitmap dimensions exceed size limit");
+    }
+    int pixelCount = (int) pixelCountLong;
     if (scratch.length < pixelCount) {
       scratch = new int[pixelCount];
     }

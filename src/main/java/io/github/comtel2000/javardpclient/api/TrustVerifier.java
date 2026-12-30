@@ -16,8 +16,43 @@ public interface TrustVerifier {
    */
   boolean verify(String host, int port, X509Certificate[] chain);
 
+  /** Whether standard PKIX trust and hostname verification should be used. */
+  default boolean isSystemVerifier() {
+    return false;
+  }
+
+  /** Whether hostname verification should be enforced in addition to certificate verification. */
+  default boolean enforceHostname() {
+    return true;
+  }
+
+  /** Verifier backed by the platform trust store and HTTPS hostname verification. */
+  static TrustVerifier system() {
+    return new TrustVerifier() {
+      @Override
+      public boolean verify(String host, int port, X509Certificate[] chain) {
+        return true;
+      }
+
+      @Override
+      public boolean isSystemVerifier() {
+        return true;
+      }
+    };
+  }
+
   /** Trust-all verifier suitable for local testing or self-signed Windows RDP hosts. */
   static TrustVerifier trustAll() {
-    return (host, port, chain) -> true;
+    return new TrustVerifier() {
+      @Override
+      public boolean verify(String host, int port, X509Certificate[] chain) {
+        return true;
+      }
+
+      @Override
+      public boolean enforceHostname() {
+        return false;
+      }
+    };
   }
 }
