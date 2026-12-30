@@ -1,4 +1,5 @@
 # java-rdp-client
+[![CI](https://github.com/comtel2000/java-rdp-client/actions/workflows/ci.yml/badge.svg)](https://github.com/comtel2000/java-rdp-client/actions/workflows/ci.yml)  [![Maven Central Version](https://img.shields.io/maven-central/v/io.github.comtel2000/java-rdp-client)](https://central.sonatype.com/artifact/io.github.comtel2000/java-rdp-client)  [![License](https://img.shields.io/badge/license-Apache_2-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 
 High-performance, pure Java 21 Windows RDP desktop client (`io.github.comtel2000.javardpclient`) and embeddable Java Swing component with zero external runtime dependencies.
 
