@@ -98,6 +98,10 @@ public final class ByteWriter {
     buf[offset + 1] = (byte) v;
   }
 
+  public byte[] backingArray() {
+    return buf;
+  }
+
   public byte[] toByteArray() {
     return Arrays.copyOf(buf, pos);
   }

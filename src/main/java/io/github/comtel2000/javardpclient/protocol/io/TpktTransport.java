@@ -17,6 +17,7 @@ import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSession;
@@ -33,6 +34,33 @@ public final class TpktTransport implements Closeable {
 
   public record TransportPdu(boolean fastPath, int fpHeader, byte[] payload) {}
 
+  /**
+   * Reusable PDU view backed by {@link TpktTransport}'s internal read buffer. Contents are valid
+   * until the next {@link #readPduView()} or {@link #readPdu()} call.
+   */
+  public static final class TransportPduView {
+    private boolean fastPath;
+    private int fpHeader;
+    private final byte[] buffer = new byte[65536];
+    private int length;
+
+    public boolean fastPath() {
+      return fastPath;
+    }
+
+    public int fpHeader() {
+      return fpHeader;
+    }
+
+    public byte[] buffer() {
+      return buffer;
+    }
+
+    public int length() {
+      return length;
+    }
+  }
+
   private final String host;
   private final int port;
   private Socket rawSocket;
@@ -41,6 +69,7 @@ public final class TpktTransport implements Closeable {
   private BufferedOutputStream out;
   private volatile boolean closed;
   private final Object lifecycleLock = new Object();
+  private final TransportPduView pduView = new TransportPduView();
 
   private final Object writeLock = new Object();
   private final AtomicLong bytesReceived = new AtomicLong();
@@ -181,8 +210,18 @@ public final class TpktTransport implements Closeable {
     bytesSent.addAndGet(packet.length);
   }
 
-  /** Reads the next TPKT or Fast-Path Output PDU from the stream. */
+  /** Reads the next TPKT or Fast-Path Output PDU, allocating a fresh payload copy. */
   public TransportPdu readPdu() throws IOException {
+    TransportPduView view = readPduView();
+    return new TransportPdu(
+        view.fastPath(), view.fpHeader(), Arrays.copyOf(view.buffer(), view.length()));
+  }
+
+  /**
+   * Reads the next TPKT or Fast-Path Output PDU into the transport's reusable 64 KB buffer with
+   * zero heap allocations.
+   */
+  public TransportPduView readPduView() throws IOException {
     int first = in.read();
     if (first < 0) {
       throw new EOFException("RDP connection closed by remote host");
@@ -195,10 +234,13 @@ public final class TpktTransport implements Closeable {
       if (totalLen < 4) {
         throw new IOException("Invalid TPKT length: " + totalLen + " (reserved=" + reserved + ")");
       }
-      byte[] payload = new byte[totalLen - 4];
-      in.readFully(payload);
+      int payloadLen = totalLen - 4;
+      in.readFully(pduView.buffer, 0, payloadLen);
       bytesReceived.addAndGet(totalLen);
-      return new TransportPdu(false, 0, payload);
+      pduView.fastPath = false;
+      pduView.fpHeader = 0;
+      pduView.length = payloadLen;
+      return pduView;
     } else if (action == 0x00) {
       // Fast-Path Output PDU
       int len1 = in.readUnsignedByte();
@@ -215,10 +257,13 @@ public final class TpktTransport implements Closeable {
       if (totalLen < headerLen) {
         throw new IOException("Invalid Fast-Path PDU length: " + totalLen);
       }
-      byte[] payload = new byte[totalLen - headerLen];
-      in.readFully(payload);
+      int payloadLen = totalLen - headerLen;
+      in.readFully(pduView.buffer, 0, payloadLen);
       bytesReceived.addAndGet(totalLen);
-      return new TransportPdu(true, first, payload);
+      pduView.fastPath = true;
+      pduView.fpHeader = first;
+      pduView.length = payloadLen;
+      return pduView;
     } else {
       throw new IOException("Unsupported PDU framing byte: 0x" + Integer.toHexString(first));
     }

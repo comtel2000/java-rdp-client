@@ -20,7 +20,7 @@ import io.github.comtel2000.javardpclient.protocol.x224.X224Codec;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.security.SecureRandom;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -41,7 +41,13 @@ public final class RdpClient implements AutoCloseable {
   private final RleBitmapDecoder rleDecoder = new RleBitmapDecoder();
   private final NsCodecDecoder nsDecoder = new NsCodecDecoder();
   private final RemoteFxDecoder rfxDecoder = new RemoteFxDecoder();
-  private final Map<Integer, RdpCursor> cursorCache = new HashMap<>();
+  private final Map<Integer, RdpCursor> cursorCache =
+      new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, RdpCursor> eldest) {
+          return size() > RdpCapabilities.POINTER_CACHE_SIZE;
+        }
+      };
 
   private volatile RdpSessionState state = RdpSessionState.DISCONNECTED;
   private int encomspChannelId = -1;
@@ -125,7 +131,9 @@ public final class RdpClient implements AutoCloseable {
       wasRunning = running.getAndSet(false);
       tr = this.transport;
       this.transport = null;
-      cursorCache.clear();
+      synchronized (cursorCache) {
+        cursorCache.clear();
+      }
       fragmentBuffer.reset();
       fragmentUpdateCode = -1;
       if ((wasRunning || tr != null) && this.state != RdpSessionState.DISCONNECTING) {
@@ -314,11 +322,12 @@ public final class RdpClient implements AutoCloseable {
       // 7. Enter Main PDU Loop (Licensing -> Demand Active -> Connected Fast-Path Loop)
       demandActiveReceived = false;
       while (isCurrentSession(generation)) {
-        TpktTransport.TransportPdu pdu = tr.readPdu();
+        TpktTransport.TransportPduView pdu = tr.readPduView();
         if (pdu.fastPath()) {
-          handleFastPathOutput(tr, pdu.payload());
+          handleFastPathOutput(tr, pdu.buffer(), 0, pdu.length());
         } else {
-          byte[] mcsData = X224Codec.unwrapData(pdu.payload());
+          ByteReader mcsReader = X224Codec.unwrapDataSlice(pdu.buffer(), 0, pdu.length());
+          byte[] mcsData = mcsReader.readRemaining();
           if (mcsData.length > 0
               && ((mcsData[0] & 0xFF) >>> 2) == 8) { // DisconnectProviderUltimatum
             if (!demandActiveReceived && config.isMirrorMode()) {
@@ -357,7 +366,9 @@ public final class RdpClient implements AutoCloseable {
         if (this.transport == tr && sessionGeneration.get() == generation) {
           running.set(false);
           this.transport = null;
-          cursorCache.clear();
+          synchronized (cursorCache) {
+            cursorCache.clear();
+          }
           fragmentBuffer.reset();
           fragmentUpdateCode = -1;
         }
@@ -377,11 +388,11 @@ public final class RdpClient implements AutoCloseable {
   }
 
   private byte[] readX224Data(TpktTransport tr) throws IOException {
-    TpktTransport.TransportPdu pdu = tr.readPdu();
+    TpktTransport.TransportPduView pdu = tr.readPduView();
     if (pdu.fastPath()) {
       throw new IOException("Unexpected Fast-Path PDU during MCS negotiation");
     }
-    return X224Codec.unwrapData(pdu.payload());
+    return X224Codec.unwrapDataSlice(pdu.buffer(), 0, pdu.length()).readRemaining();
   }
 
   private void sendMcsData(TpktTransport tr, int channelId, byte[] payload) throws IOException {
@@ -539,8 +550,9 @@ public final class RdpClient implements AutoCloseable {
     }
   }
 
-  private void handleFastPathOutput(TpktTransport tr, byte[] payload) throws IOException {
-    ByteReader r = new ByteReader(payload);
+  void handleFastPathOutput(TpktTransport tr, byte[] payload, int offset, int length)
+      throws IOException {
+    ByteReader r = new ByteReader(payload, offset, length);
     while (r.remaining() >= 3) {
       int updateHeader = r.readU8();
       int updateCode = updateHeader & 0x0F;
@@ -553,42 +565,48 @@ public final class RdpClient implements AutoCloseable {
       if (size > r.remaining()) {
         break;
       }
-      byte[] updateData = r.readBytes(size);
+      int dataOff = r.position();
+      r.skip(size);
+      byte[] dataBuf = r.backingArray();
 
       if (frag == RdpConstants.FASTPATH_FRAGMENT_SINGLE) {
         fragmentBuffer.reset();
         fragmentUpdateCode = -1;
-        dispatchFastPathUpdate(tr, updateCode, updateData);
+        dispatchFastPathUpdate(tr, updateCode, dataBuf, dataOff, size);
       } else if (frag == RdpConstants.FASTPATH_FRAGMENT_FIRST) {
         fragmentBuffer.reset();
-        if (updateData.length > RdpCapabilities.MAX_FRAGMENT_SIZE) {
+        if (size > RdpCapabilities.MAX_FRAGMENT_SIZE) {
           throw new IOException("Fast-Path update fragment exceeds size limit");
         }
-        fragmentBuffer.writeBytes(updateData);
+        fragmentBuffer.writeBytes(dataBuf, dataOff, size);
         fragmentUpdateCode = updateCode;
       } else if (frag == RdpConstants.FASTPATH_FRAGMENT_NEXT) {
         if (fragmentUpdateCode < 0
-            || fragmentBuffer.size() + updateData.length > RdpCapabilities.MAX_FRAGMENT_SIZE) {
+            || fragmentBuffer.size() + size > RdpCapabilities.MAX_FRAGMENT_SIZE) {
           throw new IOException("Invalid or oversized Fast-Path update fragment sequence");
         }
-        fragmentBuffer.writeBytes(updateData);
+        fragmentBuffer.writeBytes(dataBuf, dataOff, size);
       } else if (frag == RdpConstants.FASTPATH_FRAGMENT_LAST) {
         if (fragmentUpdateCode < 0
-            || fragmentBuffer.size() + updateData.length > RdpCapabilities.MAX_FRAGMENT_SIZE) {
+            || fragmentBuffer.size() + size > RdpCapabilities.MAX_FRAGMENT_SIZE) {
           throw new IOException("Invalid or oversized Fast-Path update fragment sequence");
         }
-        fragmentBuffer.writeBytes(updateData);
-        byte[] full = fragmentBuffer.toByteArray();
-        fragmentBuffer.reset();
+        fragmentBuffer.writeBytes(dataBuf, dataOff, size);
+        int fullLen = fragmentBuffer.size();
         int code = fragmentUpdateCode;
         fragmentUpdateCode = -1;
-        dispatchFastPathUpdate(tr, code, full);
+        try {
+          dispatchFastPathUpdate(tr, code, fragmentBuffer.backingArray(), 0, fullLen);
+        } finally {
+          fragmentBuffer.reset();
+        }
       }
     }
   }
 
-  private void dispatchFastPathUpdate(TpktTransport tr, int updateCode, byte[] data) {
-    ByteReader r = new ByteReader(data);
+  private void dispatchFastPathUpdate(
+      TpktTransport tr, int updateCode, byte[] data, int offset, int length) {
+    ByteReader r = new ByteReader(data, offset, length);
     switch (updateCode) {
       case RdpConstants.FASTPATH_UPDATETYPE_BITMAP -> {
         if (r.remaining() >= 2) {
@@ -614,7 +632,10 @@ public final class RdpClient implements AutoCloseable {
       case RdpConstants.FASTPATH_UPDATETYPE_CACHED -> {
         if (r.remaining() >= 2) {
           int idx = r.readU16LE();
-          RdpCursor cached = cursorCache.get(idx);
+          RdpCursor cached;
+          synchronized (cursorCache) {
+            cached = cursorCache.get(idx);
+          }
           if (cached != null) {
             notifyCursorChanged(cached);
           }
@@ -804,7 +825,7 @@ public final class RdpClient implements AutoCloseable {
     // changes safely
   }
 
-  private void decodeColorPointer(ByteReader r, boolean newPointer) {
+  void decodeColorPointer(ByteReader r, boolean newPointer) {
     int xorBpp = newPointer ? (r.remaining() >= 2 ? r.readU16LE() : 24) : 24;
     if (r.remaining() < 14) {
       return;
@@ -819,9 +840,14 @@ public final class RdpClient implements AutoCloseable {
     if (lenXorMask + lenAndMask > r.remaining()) {
       return;
     }
-    byte[] xorMask = r.readBytes(lenXorMask);
-    byte[] andMask = r.readBytes(lenAndMask);
-    BufferedImage img = PointerDecoder.decodeCursor(width, height, xorBpp, xorMask, andMask);
+    int xorOff = r.position();
+    r.skip(lenXorMask);
+    int andOff = r.position();
+    r.skip(lenAndMask);
+    byte[] rawBuf = r.backingArray();
+    BufferedImage img =
+        PointerDecoder.decodeCursor(
+            width, height, xorBpp, rawBuf, xorOff, lenXorMask, rawBuf, andOff, lenAndMask);
     if (img != null && width > 0 && height > 0) {
       RdpCursor cursor =
           new RdpCursor(
@@ -831,8 +857,16 @@ public final class RdpClient implements AutoCloseable {
               img,
               false,
               false);
-      cursorCache.put(cacheIdx, cursor);
+      synchronized (cursorCache) {
+        cursorCache.put(cacheIdx, cursor);
+      }
       notifyCursorChanged(cursor);
+    }
+  }
+
+  int cursorCacheSize() {
+    synchronized (cursorCache) {
+      return cursorCache.size();
     }
   }
 

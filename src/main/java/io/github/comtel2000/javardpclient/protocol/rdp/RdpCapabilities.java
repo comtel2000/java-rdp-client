@@ -12,6 +12,7 @@ import java.util.Arrays;
 public final class RdpCapabilities {
 
   public static final int MAX_FRAGMENT_SIZE = 16 * 1024 * 1024;
+  public static final int POINTER_CACHE_SIZE = 25;
 
   public static final int CAPSTYPE_GENERAL = 1;
   public static final int CAPSTYPE_BITMAP = 2;
@@ -248,8 +249,8 @@ public final class RdpCapabilities {
   private static void writePointer(ByteWriter w) {
     writeCapHeader(w, CAPSTYPE_POINTER, 10);
     w.writeU16LE(1); // colorPointerFlag
-    w.writeU16LE(25); // colorPointerCacheSize
-    w.writeU16LE(25); // pointerCacheSize
+    w.writeU16LE(POINTER_CACHE_SIZE); // colorPointerCacheSize
+    w.writeU16LE(POINTER_CACHE_SIZE); // pointerCacheSize
   }
 
   private static void writeShare(ByteWriter w) {

@@ -94,7 +94,11 @@ public final class X224Codec {
   }
 
   public static byte[] unwrapData(byte[] tpktPayload) throws IOException {
-    ByteReader r = new ByteReader(tpktPayload);
+    return unwrapDataSlice(tpktPayload, 0, tpktPayload.length).readRemaining();
+  }
+
+  public static ByteReader unwrapDataSlice(byte[] buf, int offset, int length) throws IOException {
+    ByteReader r = new ByteReader(buf, offset, length);
     int li = r.readU8();
     int code = r.readU8() & 0xF0;
     if (code == TPDU_DR) {
@@ -108,6 +112,6 @@ public final class X224Codec {
     if (skip > 0) {
       r.skip(skip);
     }
-    return r.readRemaining();
+    return r.slice(r.remaining());
   }
 }
