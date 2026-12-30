@@ -23,7 +23,7 @@ public interface TrustVerifier {
 
   /** Whether hostname verification should be enforced in addition to certificate verification. */
   default boolean enforceHostname() {
-    return false;
+    return true;
   }
 
   /** Verifier backed by the platform trust store and HTTPS hostname verification. */
@@ -38,16 +38,21 @@ public interface TrustVerifier {
       public boolean isSystemVerifier() {
         return true;
       }
-
-      @Override
-      public boolean enforceHostname() {
-        return true;
-      }
     };
   }
 
   /** Trust-all verifier suitable for local testing or self-signed Windows RDP hosts. */
   static TrustVerifier trustAll() {
-    return (host, port, chain) -> true;
+    return new TrustVerifier() {
+      @Override
+      public boolean verify(String host, int port, X509Certificate[] chain) {
+        return true;
+      }
+
+      @Override
+      public boolean enforceHostname() {
+        return false;
+      }
+    };
   }
 }

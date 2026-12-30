@@ -3,6 +3,7 @@ package io.github.comtel2000.javardpclient.protocol.rdp;
 import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.comtel2000.javardpclient.api.RdpConnectionConfig;
+import io.github.comtel2000.javardpclient.api.TrustVerifier;
 import io.github.comtel2000.javardpclient.protocol.io.ByteReader;
 import io.github.comtel2000.javardpclient.protocol.io.ByteWriter;
 import io.github.comtel2000.javardpclient.protocol.mcs.GccConference;
@@ -24,7 +25,12 @@ class ProtocolCodecTest {
     RdpConnectionConfig trusted =
         RdpConnectionConfig.builder("winhost").trustVerifier((host, port, chain) -> true).build();
     assertFalse(trusted.trustVerifier().isSystemVerifier());
-    assertFalse(trusted.trustVerifier().enforceHostname());
+    assertTrue(trusted.trustVerifier().enforceHostname());
+
+    RdpConnectionConfig trustAll =
+        RdpConnectionConfig.builder("winhost").trustVerifier(TrustVerifier.trustAll()).build();
+    assertFalse(trustAll.trustVerifier().isSystemVerifier());
+    assertFalse(trustAll.trustVerifier().enforceHostname());
     assertThrows(
         IllegalArgumentException.class,
         () -> RdpConnectionConfig.builder("winhost").desktopSize(8192, 8192));

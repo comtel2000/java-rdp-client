@@ -156,7 +156,18 @@ public final class RaInvitation {
     if (certificateDer == null && kh2 == null && kh == null) {
       return TrustVerifier.trustAll();
     }
-    return (host, port, chain) -> verifyChain(chain);
+    return new TrustVerifier() {
+      @Override
+      public boolean verify(String host, int port, X509Certificate[] chain) {
+        return verifyChain(chain);
+      }
+
+      @Override
+      public boolean enforceHostname() {
+        // Mirror tickets pin the guest session cert/hash even across NAT or tunnel host overrides.
+        return false;
+      }
+    };
   }
 
   boolean verifyChain(X509Certificate[] chain) {
