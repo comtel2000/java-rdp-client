@@ -54,7 +54,7 @@ public final class Framebuffer {
 
   /**
    * Returns the backing {@link BufferedImage}. Access during painting should be coordinated with
-   * {@link #snapshotDirtyRegion()} or synchronized on this instance if resizing may occur
+   * {@link #consumeDirtyRegion()} or synchronized on this instance if resizing may occur
    * concurrently.
    */
   public synchronized BufferedImage image() {
